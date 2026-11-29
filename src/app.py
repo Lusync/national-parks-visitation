@@ -275,29 +275,126 @@ elif page == "Machine Learning":
     """)
 
 # -----------------------------------------------------------------------------
-# PAGE: AI Assistant (LangChain placeholder)
+# PAGE: AI Assistant (LangChain)
 # -----------------------------------------------------------------------------
 elif page == "AI Assistant (LangChain)":
     st.title("AI-Assisted Analysis")
 
     st.markdown("""
-    This section will integrate an LLM through **LangChain** + an API 
-    (as required by the project).
+    This page uses **LangChain** + the **Google Gemini API** to answer questions about the 
+    dataset, statistical tests, and modeling results.
 
-    **Planned capabilities**
-    - Ask natural-language questions about the data and results
-    - Get help interpreting statistical tests and model outputs
-    - Critically evaluate AI suggestions (accept / modify / reject) and document the decision
-
-    **Status**: Placeholder — LangChain integration coming next.
+    For the project requirement, document a few interactions:
+    1. The prompt you used  
+    2. How you evaluated the response  
+    3. Whether you accepted, modified, or rejected the suggestion (and why)
     """)
 
-    st.info("Once the API key and LangChain chain are configured, this page will become interactive.")
+    # ----- API key handling -----
+    import os
+    api_key = os.environ.get("GOOGLE_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")
 
-    user_q = st.text_input("Example question (not yet connected):", 
-                           placeholder="Why did Linear Regression outperform Random Forest on the 2020–2024 test set?")
-    if user_q:
-        st.write("*(LLM response will appear here once LangChain is wired up.)*")
+    if not api_key:
+        try:
+            api_key = st.secrets.get("GOOGLE_API_KEY", "") or st.secrets.get("GEMINI_API_KEY", "")
+        except Exception:
+            api_key = ""
+
+    if not api_key:
+        st.warning(
+            "No Google API key found. Set the environment variable `GOOGLE_API_KEY`.\n\n"
+            "Get a free key at: https://aistudio.google.com/apikey"
+        )
+        st.code(
+            '$env:GOOGLE_API_KEY="your_key_here"   # Windows PowerShell\n'
+            'set GOOGLE_API_KEY=your_key_here      # Windows CMD\n'
+            'export GOOGLE_API_KEY="your_key_here" # Git Bash / Linux / Mac',
+            language="bash"
+        )
+    else:
+        st.success("Google API key detected.")
+
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        from langchain_core.prompts import ChatPromptTemplate
+        from langchain_core.output_parsers import StrOutputParser
+
+        PROJECT_CONTEXT = f"""
+You are a helpful data science assistant for a National Park visitation analysis project.
+
+DATASET SUMMARY:
+- 63 U.S. National Parks, annual recreation visits from 1979–2024
+- {len(df)} total records after cleaning
+- Strong right skew in visits (skewness ≈ 3.42)
+- 8 parks start after 1979 (not imputed)
+- Features engineered: park_age, covid_period (Pre-pandemic / Pandemic / Recovery), log_visits, lag1_log_visits
+
+KEY STATISTICAL RESULTS:
+- Significant differences in visitation across NPS regions (Kruskal-Wallis p ≈ 0)
+- COVID period tests mixed; short pandemic window (only 2 years) limits power
+- Small but significant positive association between Year and visits
+
+MODELING RESULTS (temporal split: train < 2020, test 2020–2024):
+- Target: log(Visits + 1)
+- Features: Year, park_age, Region, covid_period, lag1_log_visits
+- Linear Regression: R² ≈ 0.895, RMSE ≈ 0.551
+- Random Forest: R² ≈ 0.878, RMSE ≈ 0.594
+- HistGradientBoosting: R² ≈ 0.862, RMSE ≈ 0.631
+- Previous-year visits (lag) is by far the strongest predictor
+
+Answer clearly and concisely. If you are unsure, say so. Prefer interpretations grounded in the results above.
+"""
+
+        llm = ChatGoogleGenerativeAI(
+            model="gemini-3.5-flash-lite",
+            google_api_key=api_key,
+            temperature=0.2,
+        )
+
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", PROJECT_CONTEXT),
+            ("human", "{question}")
+        ])
+
+        chain = prompt | llm | StrOutputParser()
+
+        st.markdown("**Try one of these or write your own:**")
+        examples = [
+            "Why did Linear Regression outperform Random Forest on the 2020–2024 test set?",
+            "How should we interpret the COVID period statistical tests?",
+            "What are the main limitations of this analysis?",
+            "Which features matter most for predicting park visits?",
+        ]
+        cols = st.columns(2)
+        for i, ex in enumerate(examples):
+            if cols[i % 2].button(ex, key=f"ex_{i}"):
+                st.session_state["ai_question"] = ex
+
+        user_q = st.text_area(
+            "Your question:",
+            value=st.session_state.get("ai_question", ""),
+            height=100,
+            placeholder="Ask something about the data, tests, or models..."
+        )
+
+        if st.button("Ask AI", type="primary") and user_q.strip():
+            with st.spinner("Thinking..."):
+                try:
+                    response = chain.invoke({"question": user_q.strip()})
+                    st.markdown("### AI Response")
+                    st.markdown(response)
+
+                    st.markdown("---")
+                    st.markdown("#### Document this interaction (for your report)")
+                    st.markdown(f"""
+**Prompt used:**  
+{user_q.strip()}
+
+**Evaluation notes:** *(write whether the answer was accurate, useful, incomplete, etc.)*
+
+**Decision:** Accept / Modify / Reject — *(and brief reason)*
+                    """)
+                except Exception as e:
+                    st.error(f"Error calling the model: {e}")
 
 # -----------------------------------------------------------------------------
 # PAGE: Conclusions
